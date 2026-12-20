@@ -1,66 +1,103 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+export interface DPoPReference {
+  enabled: boolean;
+  alg: "ES256";
+  jkt: string | null;
+  binding: "cnf.jkt (RFC 9449)";
+}
 
 interface TokenInspectorProps {
   idToken: string | null;
   accessToken: string | null;
+  dpop?: DPoPReference | null;
 }
 
-function decodeToken(token: string | null): {
-  type: "JWT" | "JWE / Opaque" | "Missing";
-  formatted: string;
-} {
+type DecodedSections =
+  | {
+      type: "JWT";
+      headerJson: string;
+      payloadJson: string;
+      signature: string;
+      note?: string;
+    }
+  | {
+      type: "JWE / Opaque";
+      headerJson: string;
+      payloadJson: string;
+      signature: string;
+      note: string;
+    }
+  | {
+      type: "Missing";
+      headerJson: string;
+      payloadJson: string;
+      signature: string;
+      note: string;
+    };
+
+function decodeBase64Url(str: string): Record<string, unknown> {
+  const base64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+}
+
+function decodeToken(token: string | null): DecodedSections {
   if (!token) {
-    return { type: "Missing", formatted: "// No token available in current session" };
+    return {
+      type: "Missing",
+      headerJson: "// No header available",
+      payloadJson: "// No payload available",
+      signature: "—",
+      note: "No token available in current session.",
+    };
   }
 
   const parts = token.split(".");
 
   try {
-    const decodeBase64Url = (str: string) => {
-      const base64 = str.replace(/-/g, "+").replace(/_/g, "/");
-      const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
-      const binary = atob(base64);
-      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-      return JSON.parse(new TextDecoder().decode(bytes));
-    };
-
     // Standard 3-part signed JWT (header.payload.signature)
     if (parts.length === 3) {
       const header = decodeBase64Url(parts[0]);
       const payload = decodeBase64Url(parts[1]);
       return {
         type: "JWT",
-        formatted: JSON.stringify({ header, payload }, null, 2),
+        headerJson: JSON.stringify(header, null, 2),
+        payloadJson: JSON.stringify(payload, null, 2),
+        signature: parts[2] || "—",
       };
     }
 
-    // 5-part encrypted JWE (common for Auth0 Access Tokens without AUTH0_AUDIENCE)
+    // 5-part encrypted JWE (common for Auth0 Access Tokens without custom audience)
     if (parts.length === 5) {
       const header = decodeBase64Url(parts[0]);
       return {
         type: "JWE / Opaque",
-        formatted: JSON.stringify(
-          {
-            _note:
-              "Encrypted JWE Access Token (no custom AUTH0_AUDIENCE configured). Add AUTH0_AUDIENCE to receive a decodable JWT payload.",
-            header,
-          },
-          null,
-          2
-        ),
+        headerJson: JSON.stringify(header, null, 2),
+        payloadJson: "// Encrypted JWE ciphertext (cannot be decoded without decryption key)",
+        signature: parts[4] || "—",
+        note: "Encrypted JWE Access Token (no custom AUTH0_AUDIENCE configured). Add AUTH0_AUDIENCE to receive a decodable JWT payload.",
       };
     }
 
     return {
       type: "JWE / Opaque",
-      formatted: "// Opaque token string (cannot be base64-decoded into JSON)",
+      headerJson: "// Opaque token (no JWT header)",
+      payloadJson: "// Opaque token string (cannot be base64-decoded into JSON)",
+      signature: "—",
+      note: "Opaque token format.",
     };
   } catch {
     return {
       type: "JWE / Opaque",
-      formatted: "// Unable to decode token payload as JSON",
+      headerJson: "// Unable to decode header",
+      payloadJson: "// Unable to decode payload as JSON",
+      signature: parts[2] ?? "—",
+      note: "Token decoding failed.",
     };
   }
 }
@@ -112,39 +149,48 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-export default function TokenInspector({ idToken, accessToken }: TokenInspectorProps) {
+export default function TokenInspector({
+  idToken,
+  accessToken,
+  dpop,
+}: TokenInspectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"id" | "access">("id");
 
   const currentToken = activeTab === "id" ? idToken : accessToken;
   const decoded = decodeToken(currentToken);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen]);
+
   return (
-    <div className="fixed bottom-4 right-4 z-50 max-w-[92vw] sm:max-w-[540px] w-full pointer-events-none flex flex-col items-end">
-      {/* Trigger Pill */}
+    <div className="relative inline-flex flex-col items-end">
+      {/* Header Trigger Pill (sits inline next to Sign out) */}
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-white/95 backdrop-blur border border-gray-200/90 shadow-sm px-3.5 py-1.5 text-xs font-medium text-gray-700 hover:border-gray-300 hover:text-gray-950 transition-all cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-gray-900 transition-colors cursor-pointer"
       >
         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-        <span>Session Tokens</span>
-        <svg
-          className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-200 ${
-            isOpen ? "rotate-180" : ""
-          }`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
-        </svg>
+        <span>Tokens</span>
+        {dpop?.enabled && (
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+            DPoP
+          </span>
+        )}
       </button>
 
-      {/* Collapsible Drawer */}
+      {/* Anchored Popover Drawer */}
       {isOpen && (
-        <div className="pointer-events-auto mt-2 w-full rounded-2xl bg-white border border-gray-200/90 shadow-[0_8px_32px_rgba(0,0,0,0.08)] overflow-hidden text-xs">
+        <div className="absolute right-0 top-full z-50 mt-2 w-[92vw] max-w-[540px] rounded-2xl bg-white border border-gray-200/90 shadow-[0_8px_32px_rgba(0,0,0,0.08)] overflow-hidden text-xs">
           {/* Header Tabs */}
           <div className="flex items-center justify-between border-b border-gray-100 px-3 py-2 bg-gray-50/60">
             <div className="flex items-center gap-1">
@@ -172,13 +218,99 @@ export default function TokenInspector({ idToken, accessToken }: TokenInspectorP
               </button>
             </div>
 
-            <span className="text-[10px] uppercase tracking-wider text-gray-400 font-medium px-1.5">
-              {decoded.type}
-            </span>
+            <div className="flex items-center gap-1.5">
+              {dpop?.enabled && (
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                  DPoP · {dpop.alg}
+                </span>
+              )}
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-medium px-1">
+                {decoded.type}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="rounded px-1.5 py-0.5 text-[11px] text-gray-500 hover:bg-gray-200/70 hover:text-gray-900 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
 
           {/* Token Content */}
           <div className="p-3.5 space-y-3 max-h-[68vh] overflow-y-auto">
+            {dpop?.enabled && (
+              <div className="flex items-center justify-between rounded-lg border border-gray-100 bg-gray-50/70 px-2.5 py-1.5 text-[11px] text-gray-600">
+                <span className="font-mono">
+                  cnf.jkt: {dpop.jkt ?? "server-managed"}
+                </span>
+                <span className="text-[10px] text-gray-400">{dpop.alg}</span>
+              </div>
+            )}
+
+            {decoded.note && (
+              <p className="rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-2 text-[11px] text-amber-900">
+                {decoded.note}
+              </p>
+            )}
+
+            {/* Header Section */}
+            <section className="rounded-xl border border-rose-200/80 bg-rose-50/30 p-2.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-rose-800">
+                    Header
+                  </span>
+                </div>
+                <CopyButton text={decoded.headerJson} label="header JSON" />
+              </div>
+              <pre className="rounded-lg bg-gray-950 text-rose-200 p-2.5 font-mono text-[11px] overflow-x-auto max-h-36 overflow-y-auto leading-relaxed">
+                {decoded.headerJson}
+              </pre>
+            </section>
+
+            {/* Payload Section */}
+            <section className="rounded-xl border border-violet-200/80 bg-violet-50/30 p-2.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-violet-500" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-violet-800">
+                    Payload (Claims)
+                  </span>
+                </div>
+                <CopyButton text={decoded.payloadJson} label="payload JSON" />
+              </div>
+              <pre className="rounded-lg bg-gray-950 text-violet-200 p-2.5 font-mono text-[11px] overflow-x-auto max-h-60 overflow-y-auto leading-relaxed">
+                {decoded.payloadJson}
+              </pre>
+            </section>
+
+            {/* Signature / DPoP Binding Section */}
+            <section className="rounded-xl border border-sky-200/80 bg-sky-50/30 p-2.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-sky-500" />
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-900">
+                    Signature & DPoP Binding
+                  </span>
+                </div>
+                <CopyButton text={decoded.signature} label="signature" />
+              </div>
+
+              {dpop?.enabled && (
+                <div className="mb-2 rounded-lg border border-sky-200/70 bg-white px-2.5 py-2 font-mono text-[11px] text-slate-700 space-y-0.5">
+                  <div>proof_alg: {dpop.alg}</div>
+                  <div>binding: {dpop.binding}</div>
+                  <div>jkt: {dpop.jkt ?? "server-managed"}</div>
+                </div>
+              )}
+
+              <pre className="rounded-lg bg-gray-950 text-sky-200 p-2.5 font-mono text-[11px] break-all whitespace-pre-wrap max-h-24 overflow-y-auto leading-relaxed">
+                {decoded.signature}
+              </pre>
+            </section>
+
             {/* Raw / Encrypted String */}
             <div>
               <div className="flex items-center justify-between mb-1">
@@ -189,19 +321,6 @@ export default function TokenInspector({ idToken, accessToken }: TokenInspectorP
               </div>
               <pre className="rounded-lg bg-gray-50 border border-gray-100 p-2.5 font-mono text-[11px] text-gray-600 break-all whitespace-pre-wrap max-h-24 overflow-y-auto leading-relaxed">
                 {currentToken ?? "—"}
-              </pre>
-            </div>
-
-            {/* Decoded Payload */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-medium text-gray-500">
-                  Decoded Claims (JSON)
-                </span>
-                <CopyButton text={decoded.formatted} label="decoded JSON" />
-              </div>
-              <pre className="rounded-lg bg-gray-950 text-gray-100 p-3 font-mono text-[11px] overflow-x-auto max-h-72 overflow-y-auto leading-relaxed">
-                {decoded.formatted}
               </pre>
             </div>
           </div>

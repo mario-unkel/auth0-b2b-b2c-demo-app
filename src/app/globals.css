@@ -1,3 +1,14 @@
 @import "tailwindcss";
 
+/*
+ * Auth0 Universal Components Design System (Tailwind v4 integration)
+ *
+ * How this fits into the Auth0 architecture:
+ * Universal Components (`UserMFAManagement`, `UserPasskeyManagement`, and the
+ * My Organization admin components) are built on Radix UI primitives styled via
+ * `--auth0-*` CSS custom properties and Tailwind utilities. Importing this preset
+ * registers all component surface, border, shadow, and destructive tokens so modals
+ * and enrollment dialogs render cleanly instead of appearing transparent.
+ */
+
 @import "@auth0/universal-components-react/styles";

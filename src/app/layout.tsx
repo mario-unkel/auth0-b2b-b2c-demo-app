@@ -22,7 +22,7 @@ export default function RootLayout({
   const domain = process.env.AUTH0_DOMAIN!;
 
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
         <UniversalProviders domain={domain}>
           {children}

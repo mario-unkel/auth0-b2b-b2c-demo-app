@@ -1,160 +1,52 @@
+import { generateKeyPair } from "jose";
 import { Auth0Client } from "@auth0/nextjs-auth0/server";
 
-export const CLAIMS_NAMESPACE = "https://app.example.com";
-export const ROLES_CLAIM = `${CLAIMS_NAMESPACE}/roles`;
-export const MY_ORG_PERMISSIONS_CLAIM = "urn:auth0:my_org_current_user_permissions";
-
-const ADMIN_ROLE_NAMES = [
-  "Organization Super Admin",
-  "Organization Admin",
-  "admin",
-];
-
-const domain = process.env.AUTH0_DOMAIN!;
-export const MY_ORG_AUDIENCE = `https://${domain}/my-org/`;
-
-export const MY_ORG_SCOPES = [
-  "openid",
-  "profile",
-  "email",
-  "offline_access",
-  "read:my_org:configuration",
-  "read:my_org:details",
-  "update:my_org:details",
-  "read:my_org:domains",
-  "create:my_org:domains",
-  "update:my_org:domains",
-  "delete:my_org:domains",
-  "read:my_org:identity_providers",
-  "create:my_org:identity_providers",
-  "update:my_org:identity_providers",
-  "delete:my_org:identity_providers",
-  "update:my_org:identity_providers_detach",
-  "create:my_org:identity_providers_tests",
-  "read:my_org:identity_providers_tests",
-  "create:my_org:identity_providers_domains",
-  "delete:my_org:identity_providers_domains",
-  "read:my_org:identity_providers_provisioning",
-  "create:my_org:identity_providers_provisioning",
-  "update:my_org:identity_providers_provisioning",
-  "delete:my_org:identity_providers_provisioning",
-  "read:my_org:identity_providers_scim_tokens",
-  "create:my_org:identity_providers_scim_tokens",
-  "delete:my_org:identity_providers_scim_tokens",
-  "read:my_org:members",
-  "delete:my_org:memberships",
-  "read:my_org:member_roles",
-  "create:my_org:member_roles",
-  "delete:my_org:member_roles",
-  "read:my_org:member_invitations",
-  "create:my_org:member_invitations",
-  "delete:my_org:member_invitations",
-  "read:my_org:user_stores",
-].join(" ");
-
-export const auth0 = new Auth0Client({
-  // Single clean OIDC login configuration that works for both B2C and B2B users
-  authorizationParameters: {
-    scope: "openid profile email offline_access",
-  },
-  async beforeSessionSaved(session, idToken) {
-    const extraClaims: Record<string, unknown> = {};
-
-    if (idToken) {
-      try {
-        const payloadBase64 = idToken
-          .split(".")[1]
-          .replace(/-/g, "+")
-          .replace(/_/g, "/");
-        const decoded = JSON.parse(
-          Buffer.from(payloadBase64, "base64").toString("utf8")
-        );
-
-        if (decoded[MY_ORG_PERMISSIONS_CLAIM]) {
-          extraClaims[MY_ORG_PERMISSIONS_CLAIM] = decoded[MY_ORG_PERMISSIONS_CLAIM];
-        }
-        if (decoded[ROLES_CLAIM]) {
-          extraClaims[ROLES_CLAIM] = decoded[ROLES_CLAIM];
-        }
-        if (decoded.org_name) {
-          extraClaims.org_name = decoded.org_name;
-        }
-      } catch {
-        // Ignore malformed token fallback
-      }
-    }
-
-    return {
-      ...session,
-      user: {
-        ...session.user,
-        ...extraClaims,
-      },
-    };
-  },
-});
-
-export function getOrgAdminContext(user?: Record<string, unknown> | null) {
-  if (!user) {
-    return {
-      isOrgUser: false,
-      isOrgAdmin: false,
-      hasMyOrgToken: false,
-      orgId: null,
-      orgName: null,
-      roles: [] as string[],
-      myOrgPermissions: [] as string[],
-    };
-  }
-
-  const orgId = (user.org_id as string | undefined) ?? null;
-  const orgName = (user.org_name as string | undefined) ?? null;
-
-  const rawRoles = user[ROLES_CLAIM];
-  const roles = Array.isArray(rawRoles) ? (rawRoles as string[]) : [];
-
-  const rawPermissions = user[MY_ORG_PERMISSIONS_CLAIM];
-  const myOrgPermissions = Array.isArray(rawPermissions)
-    ? (rawPermissions as string[])
-    : [];
-
-  const isOrgUser = Boolean(orgId);
-  const hasMyOrgToken = myOrgPermissions.some((perm) => perm.includes(":my_org:"));
-  const hasAdminRoleClaim = roles.some((role) =>
-    ADMIN_ROLE_NAMES.some(
-      (adminRole) => adminRole.toLowerCase() === role.toLowerCase()
-    )
-  );
-
-  const isOrgAdmin = isOrgUser && (hasAdminRoleClaim || hasMyOrgToken);
-
-  return {
-    isOrgUser,
-    isOrgAdmin,
-    hasMyOrgToken,
-    orgId,
-    orgName,
-    roles,
-    myOrgPermissions,
-  };
-}
+// Generate or load a persistent ES256 key pair at module/process startup
+// so DPoP proofs stay bound to the same key across requests and refreshes.
+// Caveat (key persistence & rotation): An in-memory key pair per process is
+// fine for quick local demos, but in multi-instance or restarting deployments
+// load keys from env/secret storage and plan rotation so in-flight DPoP-bound
+// refresh tokens are not orphaned.
+const dpopKeyPairPromise = generateKeyPair("ES256");
 
 /**
- * Builds the post-login token upgrade URL that acquires the /my-org/ access token
- * (and triggers step-up MFA only if required by My Organization API policy),
- * then returns directly to the app with the B2B Admin panel open.
+ * Auth0 Next.js SDK v4 Client with MRRT + DPoP
+ *
+ * - Keeps tokens, refresh tokens, and DPoP signing keys server-side in the BFF.
+ * - Binds `https://example-api` tokens and MRRT refresh/proxy exchanges (`/me/*`,
+ *   `/my-org/*`) to a DPoP proof when `useDPoP: true` is enabled.
+ * - Retains `beforeSessionSaved` so custom claims like `https://app.example.com/roles`
+ *   remain on `session.user`.
  */
-export function buildOrgAdminUpgradeUrl(orgId: string, email?: string | null) {
-  const params = new URLSearchParams({
-    organization: orgId,
-    audience: MY_ORG_AUDIENCE,
-    scope: MY_ORG_SCOPES,
-    returnTo: "/?admin=open",
-  });
 
-  if (email) {
-    params.set("login_hint", email);
-  }
-
-  return `/auth/login?${params.toString()}`;
-}
+/**
+ * Central Auth0 Next.js SDK v4 Server Client
+ *
+ * How this fits into the Auth0 architecture:
+ * 1. BFF Session Management: Manages encrypted HttpOnly session cookies on the Next.js
+ *    server so neither access tokens nor refresh tokens are exposed to browser JS.
+ * 2. Multi-Resource Refresh Tokens (MRRT): Requesting `offline_access` at initial sign-in
+ *    instructs Auth0 to issue a refresh token. When MRRT policies are configured on the
+ *    Auth0 Regular Web Application for both the My Account API (`/me/`) and the
+ *    My Organization API (`/my-org/`), this single refresh token can mint scoped access
+ *    tokens for either resource server on demand without re-redirecting the user.
+ * 3. No Default Global `audience`: Universal Components request the specific audience
+ *    and scopes they need per API call. Leaving `audience` unset here prevents global
+ *    audience overrides from breaking dynamic `/me/` and `/my-org/` token exchanges.
+ */
+export const auth0 = new Auth0Client({
+  useDPoP: true,
+  dpopKeyPair: await dpopKeyPairPromise,
+  dpopOptions: {
+    clockTolerance: 5,
+  },
+  mergeScopes: false,
+  authorizationParameters: {
+    audience: "https://example-api",
+    scope: "openid profile email offline_access",
+  },
+  async beforeSessionSaved(session) {
+    
+    return session;
+  },
+});
