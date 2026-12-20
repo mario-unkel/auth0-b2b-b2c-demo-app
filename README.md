@@ -2,8 +2,6 @@
 
 This Next.js 16 (App Router) application demonstrates how to serve both invite-only consumer (B2C) users and enterprise (B2B) Organizations within a single application using `@auth0/nextjs-auth0` v4.
 
-For a deeper architectural walkthrough of the Auth0 building blocks, APIs, and hosted Universal Portal alternatives configured in our demo tenant, check out [`README_PROSPECT.md`](./README_PROSPECT.md).
-
 ## What This App Demonstrates
 
 1. **Unified B2C & B2B Authentication:** Single login entry point supporting personal accounts alongside Auth0 Organizations, complete with a collapsible `TokenInspector` widget to inspect live ID and Access token claims.
