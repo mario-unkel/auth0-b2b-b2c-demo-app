@@ -1,69 +1,110 @@
-import Image from "next/image";
+import Link from "next/link";
+import {
+  auth0,
+  getOrgAdminContext,
+  buildOrgAdminUpgradeUrl,
+} from "@/lib/auth0";
+import LoginButton from "@/components/LoginButton";
+import LogoutButton from "@/components/LogoutButton";
+import Profile from "@/components/Profile";
+import DelegatedAdminPanel from "@/components/DelegatedAdminPanel";
+import B2cInviteForm from "@/components/B2cInviteForm";
 
-export default function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ admin?: string }>;
+}) {
+  const params = await searchParams;
+  const session = await auth0.getSession();
+  const user = session?.user;
+
+  const {
+    isOrgUser,
+    isOrgAdmin,
+    hasMyOrgToken,
+    orgId,
+    orgName,
+    roles,
+  } = getOrgAdminContext(user);
+
+  const isAdminPanelOpen =
+    params.admin === "open" && isOrgAdmin && hasMyOrgToken;
+  const upgradeHref = orgId
+    ? buildOrgAdminUpgradeUrl(orgId, user?.email as string | undefined)
+    : "#";
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+    <main className="min-h-screen bg-[#efefef] flex flex-col items-center justify-center gap-6 px-6 py-12">
+      <div className="bg-white rounded-[28px] shadow-[0_4px_32px_rgba(0,0,0,0.08)] px-10 py-10 flex flex-col items-center gap-4 w-full max-w-[390px]">
+        {user ? (
+          <>
+            <div className="flex flex-col items-center gap-1.5 text-center">
+              <h1 className="text-[17px] font-bold text-gray-900 tracking-tight">
+                Your account
+              </h1>
+              <div className="flex flex-wrap items-center justify-center gap-1.5 mt-0.5">
+                <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-700">
+                  {isOrgUser ? `B2B · ${orgName ?? orgId}` : "B2C · Personal"}
+                </span>
+
+                {isOrgAdmin && (
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                    {roles[0] ?? "Organization Admin"}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="w-full h-px bg-gray-100" />
+            <Profile />
+
+            {isOrgAdmin && orgId && (
+              <div className="w-full pt-1 flex flex-col items-center gap-1.5">
+                {!hasMyOrgToken ? (
+                  <a
+                    href={upgradeHref}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gray-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-gray-800 transition-colors"
+                  >
+                    <span>B2B Administration</span>
+                    <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-normal text-gray-200">
+                      Acquire Token
+                    </span>
+                  </a>
+                ) : (
+                  <Link
+                    href={isAdminPanelOpen ? "/" : "/?admin=open"}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gray-900 px-4 py-2.5 text-xs font-medium text-white hover:bg-gray-800 transition-colors"
+                  >
+                    <span>
+                      {isAdminPanelOpen
+                        ? "Close B2B Administration"
+                        : "B2B Administration"}
+                    </span>
+                  </Link>
+                )}
+              </div>
+            )}
+            {!isOrgUser && <B2cInviteForm />}
+            <LogoutButton />
+          </>
+        ) : (
+          <>
+            <h1 className="text-[17px] font-bold text-gray-900 tracking-tight">
+              Welcome
+            </h1>
+            <p className="text-[13px] text-gray-400 text-center leading-relaxed -mt-2">
+              Get started by logging in to your account
+            </p>
+            <div className="h-2" />
+            <LoginButton />
+          </>
+        )}
+      </div>
+
+      {user && isAdminPanelOpen && orgId && (
+        <DelegatedAdminPanel orgId={orgId} orgName={orgName} />
+      )}
+    </main>
   );
 }

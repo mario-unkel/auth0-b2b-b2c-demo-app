@@ -1,0 +1,11 @@
+https://auth0-demo.localhost {
+	tls internal
+
+	# Optional: strip/normalize query quirks or log invitation hits for debugging
+	log {
+		output stdout
+		format console
+	}
+
+	reverse_proxy 127.0.0.1:3000
+}
